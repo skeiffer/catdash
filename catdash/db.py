@@ -65,6 +65,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS pets (
     id          TEXT PRIMARY KEY,
     name        TEXT,
+    display_alias TEXT,
     updated_at  TEXT NOT NULL
 );
 
@@ -182,6 +183,7 @@ CREATE INDEX IF NOT EXISTS idx_watchdog_ts ON watchdog_events(timestamp);
 # for an existing table, so each (table, column, type) here is ALTERed in if the
 # live schema lacks it. Append-only: never remove or rename an entry.
 _ADDED_COLUMNS = [
+    ("pets", "display_alias", "TEXT"),
     ("litter_robots", "weight_enabled", "INTEGER NOT NULL DEFAULT 1"),
     ("litter_robots", "weight_offset_lbs", "REAL NOT NULL DEFAULT 0"),
     ("weight_readings", "invalid_at", "TEXT"),
@@ -811,8 +813,8 @@ def get_pets() -> list[dict[str, Any]]:
     readings so corrected historical visits count in per-day rates."""
     with connect() as conn:
         rows = conn.execute(
-            """SELECT id, name, first_seen FROM (
-                 SELECT id, name, (SELECT MIN(timestamp) FROM weight_readings w
+            """SELECT id, name, display_alias, first_seen FROM (
+                 SELECT id, name, display_alias, (SELECT MIN(timestamp) FROM weight_readings w
                                    WHERE w.pet_id = pets.id) AS first_seen
                  FROM pets)
                ORDER BY first_seen IS NULL, first_seen, name"""
@@ -821,9 +823,21 @@ def get_pets() -> list[dict[str, Any]]:
     weights = get_weights()
     raw = get_raw_weights()
     for pet in pets:
+        pet["original_name"] = pet["name"]
+        pet["name"] = pet["display_alias"] or pet["name"]
         times = [r["timestamp"] for r in [*weights, *raw] if r["pet_id"] == pet["id"]]
         pet["first_seen"] = min(times) if times else None
     return pets
+
+
+def set_pet_display_alias(pet_id: str, display_alias: str | None) -> bool:
+    alias = display_alias.strip() if display_alias is not None else None
+    if alias and (len(alias) > 64 or any(ord(c) < 32 or ord(c) == 127 for c in alias)):
+        raise ValueError("Alias must be at most 64 characters without control characters")
+    with connect() as conn:
+        return conn.execute(
+            "UPDATE pets SET display_alias = ? WHERE id = ?", [alias or None, pet_id]
+        ).rowcount > 0
 
 
 def pet_exists(pet_id: str) -> bool:

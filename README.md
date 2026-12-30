@@ -51,6 +51,12 @@ stores it **permanently** — so you keep a full history instead of the rolling
   automatically. Curated readings inherit settings only when all matching raw
   readings within two minutes and 0.1 lb identify the same non-null box; ambiguous
   or missing sources stay included, unadjusted, with no invented box identity.
+- **Cat display aliases** in **Trends** set a Catdash-only label per stable pet ID.
+  The original Whisker profile name and ID remain visible beside the editor.
+  Aliases apply across all history, survive collection and appear in selectors,
+  charts, assignment pickers and activity labels. Clear/reset to restore the
+  latest Whisker name. This does not rename Whisker profiles, swap IDs, change
+  readings/assignments or create time-scoped historical identity changes.
 
 Runs as **one small container, one process** — a FastAPI app that both serves the
 dashboard and runs the scheduled collector in-process (no cron, no second service).
@@ -188,6 +194,12 @@ All via environment variables (see [`.env.example`](.env.example)):
 The dashboard is built on a small JSON API you can also use directly:
 
 - `GET /api/pets` — pets/cats on the account
+- `PUT /api/pets/{id}/display-alias` — `{"display_alias":"Local name"}` sets a
+  local display alias; null, empty or whitespace-only clears it. Text is trimmed,
+  limited to 64 characters and rejects control characters (`400`); invalid
+  payloads return `422`, unknown IDs `404`. `/api/pets` returns effective `name`,
+  `original_name` (Whisker) and nullable `display_alias`, retaining the same ID.
+  Like box weight settings, no Whisker credentials or controls flag is required.
 - `GET /api/weights?pet_id=&start=&end=` — `{curated, raw}` weight series. With
   `pet_id`, `raw` holds only the litter-box weigh-ins attributed to that cat. A
   point marked invalid carries `invalid: true`; charts and stats skip those

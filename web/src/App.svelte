@@ -17,6 +17,7 @@
   import ActivityTable from "./lib/ActivityTable.svelte";
   import WeighInAssignment from "./lib/WeighInAssignment.svelte";
   import RobotWeightSettings from "./lib/RobotWeightSettings.svelte";
+  import PetDisplayAlias from "./lib/PetDisplayAlias.svelte";
 
   let assignmentOpen = $state(false);
   let assignmentReading = $state(null);
@@ -362,6 +363,12 @@
     if (!statusError) status = "Cat assignment saved";
   }
 
+  async function aliasSaved() {
+    await loadPets();
+    await refresh();
+    if (!statusError) status = "Cat display alias saved";
+  }
+
   $effect(() => {
     // Re-fetch whenever the pet or range selection changes (after the initial
     // pet load has settled petId, so startup fetches only once).
@@ -409,6 +416,13 @@
     <Robots bind:live={streamLive} />
   {:else if activeTab === "trends"}
     <Controls {pets} bind:petId bind:range />
+    <section class="panel">
+      <h2>Cat display aliases</h2>
+      <p class="hint">Local display names only, across all history. Aliases never change Whisker profiles, cat identity, or reading assignments. Clear an alias to restore the Whisker name.</p>
+      {#each pets as pet (pet.id)}
+        <PetDisplayAlias {pet} onSaved={aliasSaved} />
+      {/each}
+    </section>
     <section class="panel">
       <h2>Litter-box weight settings</h2>
       <p class="hint">Display weight = measured weight + offset. Excluded weights do not affect trends or weight stats; visits and original readings remain. Settings apply to all history. Curated weights with an ambiguous or unknown box remain unchanged.</p>

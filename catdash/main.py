@@ -309,6 +309,22 @@ class RobotWeightSettingsRequest(BaseModel):
     weight_offset_lbs: FiniteFloat
 
 
+class PetDisplayAliasRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_alias: StrictStr | None
+
+
+@app.put("/api/pets/{pet_id}/display-alias")
+def api_pet_display_alias(pet_id: str, payload: PetDisplayAliasRequest) -> dict:
+    try:
+        found = db.set_pet_display_alias(pet_id, payload.display_alias)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not found:
+        raise HTTPException(status_code=404, detail="Pet not found")
+    return {"ok": True, "pet": next(p for p in db.get_pets() if p["id"] == pet_id)}
+
+
 @app.put("/api/litter-robots/{robot_id}/weight-settings")
 def api_robot_weight_settings(robot_id: str, payload: RobotWeightSettingsRequest) -> dict:
     if not db.set_litter_robot_weight_settings(
