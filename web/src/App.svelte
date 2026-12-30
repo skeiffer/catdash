@@ -50,6 +50,7 @@
     ...(controlsEnabled ? [{ key: "live", label: "Live" }] : []),
     { key: "trends", label: "Trends" },
     { key: "activity", label: "Activity" },
+    { key: "settings", label: "Settings" },
   ]);
 
   $effect(() => {
@@ -416,20 +417,6 @@
     <Robots bind:live={streamLive} />
   {:else if activeTab === "trends"}
     <Controls {pets} bind:petId bind:range />
-    <section class="panel">
-      <h2>Cat display aliases</h2>
-      <p class="hint">Local display names only, across all history. Aliases never change Whisker profiles, cat identity, or reading assignments. Clear an alias to restore the Whisker name.</p>
-      {#each pets as pet (pet.id)}
-        <PetDisplayAlias {pet} onSaved={aliasSaved} />
-      {/each}
-    </section>
-    <section class="panel">
-      <h2>Litter-box weight settings</h2>
-      <p class="hint">Display weight = measured weight + offset. Excluded weights do not affect trends or weight stats; visits and original readings remain. Settings apply to all history. Curated weights with an ambiguous or unknown box remain unchanged.</p>
-      {#each litterRobots as robot (robot.id)}
-        <RobotWeightSettings {robot} onSaved={refresh} />
-      {/each}
-    </section>
 
     {#if overview}
       {#if sections.weights.data}
@@ -542,6 +529,21 @@
       {:else if sections.activities.error}
         <div class="panel-error">Activity failed to load: {sections.activities.error}</div>
       {/if}
+    </section>
+  {:else if activeTab === "settings"}
+    <section class="panel">
+      <h2>Cat display aliases</h2>
+      <p class="hint">Local display names only, across all history. Aliases never change Whisker profiles, cat identity, or reading assignments. Clear an alias to restore the Whisker name.</p>
+      {#each pets as pet (pet.id)}
+        <PetDisplayAlias {pet} onSaved={aliasSaved} />
+      {/each}
+    </section>
+    <section class="panel">
+      <h2>Litter-box weight settings</h2>
+      <p class="hint">Display weight = measured weight + offset. Excluded weights do not affect trends or weight stats; visits and original readings remain. Settings apply to all history. Curated weights with an ambiguous or unknown box remain unchanged.</p>
+      {#each litterRobots as robot (robot.id)}
+        <RobotWeightSettings {robot} onSaved={refresh} />
+      {/each}
     </section>
   {/if}
 {/if}

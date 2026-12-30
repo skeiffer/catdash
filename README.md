@@ -41,7 +41,7 @@ stores it **permanently** — so you keep a full history instead of the rolling
   stay unassigned unless explicitly corrected; the earliest-tracked cat is not
   evidence of who used the box. Corrections do not retrain automatic guesses for
   other readings or create a permanent weight threshold.
-- **Per-box weight settings** in **Trends** let you exclude a Litter-Robot's
+- **Per-box weight settings** in **Settings** let you exclude a Litter-Robot's
   weights or add a manual offset in pounds (positive raises displayed weight,
   negative lowers it). Defaults are included and zero offset. Settings apply to
   all history and persist across collection; resetting to included/zero restores
@@ -51,7 +51,7 @@ stores it **permanently** — so you keep a full history instead of the rolling
   automatically. Curated readings inherit settings only when all matching raw
   readings within two minutes and 0.1 lb identify the same non-null box; ambiguous
   or missing sources stay included, unadjusted, with no invented box identity.
-- **Cat display aliases** in **Trends** set a Catdash-only label per stable pet ID.
+- **Cat display aliases** in **Settings** set a Catdash-only label per stable pet ID.
   The original Whisker profile name and ID remain visible beside the editor.
   Aliases apply across all history, survive collection and appear in selectors,
   charts, assignment pickers and activity labels. Clear/reset to restore the
