@@ -10,6 +10,9 @@ Tables:
                        (from robot.get_activity_history) — cat detections,
                        clean cycles, litter dispensed, and raw weigh-ins —
                        tagged with the Litter-Robot that logged it.
+  - weigh_in_assignments : reversible per-activity identity overrides; a row
+                       with pet_id NULL explicitly means Unassigned. Original
+                       activities and curated profiles are never rewritten.
   - daily_usage      : authoritative daily clean-cycle counts (from get_insight),
                        one row per Litter-Robot per day; readers sum them.
   - feeders          : Feeder-Robot units, each optionally assigned to the pet
@@ -44,12 +47,15 @@ only the measured weight is wrong.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 import os
 import sqlite3
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
@@ -94,6 +100,12 @@ CREATE INDEX IF NOT EXISTS idx_activities_ts ON activities(timestamp);
 CREATE INDEX IF NOT EXISTS idx_activities_robot_ts ON activities(robot_id, timestamp);
 CREATE INDEX IF NOT EXISTS idx_activities_weight ON activities(weight_lbs)
     WHERE weight_lbs IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS weigh_in_assignments (
+    activity_id INTEGER PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
+    pet_id      TEXT REFERENCES pets(id),
+    updated_at  TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS daily_usage (
     robot_id    TEXT,                    -- NULL only for legacy rows (see upsert_daily_usage)
@@ -791,8 +803,8 @@ def get_pets() -> list[dict[str, Any]]:
     """Cats in the order they joined (first weight reading; never-weighed last),
     then by name. The dashboard colours each cat by this position, so it must
     not shift when a new cat arrives — alphabetical order would repaint them.
-    `first_seen` (that first reading) lets per-day rates for a cat who joined
-    part-way through a range average over the days it was actually here."""
+    Colour order follows original history; `first_seen` follows effective
+    readings so corrected historical visits count in per-day rates."""
     with connect() as conn:
         rows = conn.execute(
             """SELECT id, name, first_seen FROM (
@@ -801,7 +813,13 @@ def get_pets() -> list[dict[str, Any]]:
                  FROM pets)
                ORDER BY first_seen IS NULL, first_seen, name"""
         ).fetchall()
-    return [dict(r) for r in rows]
+    pets = [dict(r) for r in rows]
+    weights = get_weights()
+    raw = get_raw_weights()
+    for pet in pets:
+        times = [r["timestamp"] for r in [*weights, *raw] if r["pet_id"] == pet["id"]]
+        pet["first_seen"] = min(times) if times else None
+    return pets
 
 
 def pet_exists(pet_id: str) -> bool:
@@ -828,24 +846,15 @@ def get_feeders() -> list[dict[str, Any]]:
 def get_weights(
     pet_id: str | None = None, start: str | None = None, end: str | None = None
 ) -> list[dict[str, Any]]:
-    clauses, params = [], []
-    if pet_id:
-        clauses.append("pet_id = ?")
-        params.append(pet_id)
-    if start:
-        clauses.append("timestamp >= ?")
-        params.append(start)
-    if end:
-        clauses.append("timestamp <= ?")
-        params.append(end + "T23:59:59+00:00" if len(end) == 10 else end)
-    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     with connect() as conn:
-        rows = conn.execute(
-            f"""SELECT pet_id, timestamp, weight_lbs, invalid_at FROM weight_readings
-                {where} ORDER BY timestamp""",
-            params,
-        ).fetchall()
-    return [_with_invalid(r) for r in rows]
+        rows = _effective_curated(conn)
+    end = end + "T23:59:59.999999+00:00" if end and len(end) == 10 else end
+    return [
+        r for r in rows
+        if (not pet_id or r["pet_id"] == pet_id)
+        and (not start or r["timestamp"] >= start)
+        and (not end or r["timestamp"] <= end)
+    ]
 
 
 # Weigh-in attribution. The litter box is shared and its activity stream says
@@ -855,7 +864,7 @@ def get_weights(
 # (from before we stored curated history, which Whisker only keeps for days) fall
 # back to the pet whose weight around that time is closest, if it's close enough
 # — among pets already tracked by then (a cat added later can't have made an
-# older weigh-in; before any pet was tracked, only the earliest-tracked one).
+# older weigh-in; before any pet was tracked, no fallback is supported).
 _MATCH_SECONDS = 120
 _MATCH_LBS = 0.1
 _FALLBACK_LBS = 1.5
@@ -879,8 +888,6 @@ def _attribute_weighins(
         times.append(t)
         weights.append(w)
 
-    first_seen = cur[0][0] if cur else None
-
     def nearest(times: list[float], t: float) -> int:
         i = bisect_left(times, t)
         if i == len(times) or (i > 0 and t - times[i - 1] <= times[i] - t):
@@ -902,9 +909,7 @@ def _attribute_weighins(
             continue
         # 2) Closest weight among each candidate pet's reading nearest in time;
         #    ambiguous (cats too alike) or too far from every pet stays unattributed.
-        candidates = [pid for pid in per_pet if per_pet[pid][0][0] <= t] or [
-            pid for pid in per_pet if per_pet[pid][0][0] == first_seen
-        ]
+        candidates = [pid for pid in per_pet if per_pet[pid][0][0] <= t]
         diffs = sorted(
             (abs(per_pet[pid][1][nearest(per_pet[pid][0], t)] - w), pid)
             for pid in candidates
@@ -918,17 +923,69 @@ def _attribute_weighins(
     return out
 
 
-def _attribution_refs(conn: sqlite3.Connection) -> tuple[list[sqlite3.Row], list[str]]:
+def _attribution_refs(conn: sqlite3.Connection) -> tuple[list[dict[str, Any]], list[str]]:
     """What _attribute_weighins matches against: curated readings + every pet.
 
     Readings flagged invalid are bad measurements: they'd drag the
     closest-weight fallback toward the wrong cat, so they don't serve as a
-    reference (their raw twins still get attributed, and still listed)."""
-    curated = conn.execute(
+    reference. Corrections are per-reading, not training data for guesses
+    elsewhere: retain the original reference series for automatic attribution."""
+    curated = [dict(r) for r in conn.execute(
         "SELECT pet_id, timestamp, weight_lbs FROM weight_readings WHERE invalid_at IS NULL"
-    ).fetchall()
+    )]
     pet_ids = [r["id"] for r in conn.execute("SELECT id FROM pets")]
     return curated, pet_ids
+
+
+def _assignments(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
+    return {
+        r["activity_id"]: dict(r)
+        for r in conn.execute(
+            """SELECT o.*, a.timestamp, a.weight_lbs FROM weigh_in_assignments o
+               JOIN activities a ON a.id = o.activity_id"""
+        )
+    }
+
+
+def _effective_curated(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    overrides = _assignments(conn)
+    raw = sorted(
+        (_parse_ts(r["timestamp"]).timestamp(), r["id"], r["weight_lbs"])
+        for r in conn.execute(
+            "SELECT id, timestamp, weight_lbs FROM activities WHERE weight_lbs IS NOT NULL"
+        )
+    ) if overrides else []
+    times = [r[0] for r in raw]
+    rows = conn.execute(
+        "SELECT pet_id, timestamp, weight_lbs, invalid_at FROM weight_readings ORDER BY timestamp"
+    ).fetchall()
+    out = []
+    for row in rows:
+        r = _with_invalid(row)
+        r["original_pet_id"] = r["pet_id"]
+        t = _parse_ts(r["timestamp"]).timestamp()
+        lo, hi = bisect_left(times, t - _MATCH_SECONDS), bisect_right(times, t + _MATCH_SECONDS)
+        twins = [
+            (abs(a[0] - t), a[1])
+            for a in raw[lo:hi] if abs(a[2] - r["weight_lbs"]) <= _MATCH_LBS
+        ]
+        twin_id = min(twins)[1] if twins else None
+        r["assignment_overridden"] = twin_id in overrides
+        if twin_id is not None and twin_id in overrides:
+            r["pet_id"] = overrides[twin_id]["pet_id"]
+        out.append(r)
+    return out
+
+
+def _effective_weighins(conn: sqlite3.Connection, raw) -> list[dict[str, Any]]:
+    automatic = _attribute_weighins(raw, *_attribution_refs(conn))
+    overrides = _assignments(conn)
+    return [
+        {**_with_invalid(r), "automatic_pet_id": owner,
+         "assignment_overridden": r["id"] in overrides,
+         "pet_id": overrides[r["id"]]["pet_id"] if r["id"] in overrides else owner}
+        for r, owner in zip(raw, automatic)
+    ]
 
 
 def _attributed_weighins(
@@ -942,9 +999,8 @@ def _attributed_weighins(
                 {_and(where, "weight_lbs IS NOT NULL")} ORDER BY timestamp""",
             params or [],
         ).fetchall()
-        curated, pet_ids = _attribution_refs(conn)
-    attributed = _attribute_weighins(raw, curated, pet_ids)
-    return list(zip((_with_invalid(r) for r in raw), attributed))
+        rows = _effective_weighins(conn, raw)
+    return [(r, r["pet_id"]) for r in rows]
 
 
 def get_raw_weights(
@@ -1005,15 +1061,85 @@ def set_weigh_in_invalid(activity_id: int, invalid: bool) -> dict[str, Any] | No
                 (ts + _CURATED_MATCH_WINDOW).isoformat(),
             ],
         )
-        [owner] = _attribute_weighins([row], *_attribution_refs(conn))
-    return {
-        "id": row["id"],
-        "robot_id": row["robot_id"],
-        "timestamp": row["timestamp"],
-        "weight_lbs": row["weight_lbs"],
-        "invalid": invalid,
-        "pet_id": owner,
-    }
+        updated = conn.execute(
+            "SELECT id, robot_id, timestamp, weight_lbs, invalid_at FROM activities WHERE id = ?",
+            [activity_id],
+        ).fetchone()
+        return _effective_weighins(conn, [updated])[0]
+
+
+def _validate_assignment(conn: sqlite3.Connection, pet_id: str | None) -> None:
+    if pet_id is not None and not conn.execute(
+        "SELECT 1 FROM pets WHERE id = ?", [pet_id]
+    ).fetchone():
+        raise ValueError("Unknown pet")
+
+
+def set_weigh_in_assignment(
+    activity_id: int, pet_id: str | None, *, undo: bool = False
+) -> dict[str, Any] | None:
+    with connect() as conn:
+        _validate_assignment(conn, pet_id)
+        row = conn.execute(
+            "SELECT * FROM activities WHERE id = ? AND weight_lbs IS NOT NULL", [activity_id]
+        ).fetchone()
+        if row is None:
+            return None
+        _write_assignment(conn, activity_id, pet_id, undo)
+        return _effective_weighins(conn, [row])[0]
+
+
+def _write_assignment(
+    conn: sqlite3.Connection, activity_id: int, pet_id: str | None, undo: bool
+) -> None:
+    if undo:
+        conn.execute("DELETE FROM weigh_in_assignments WHERE activity_id = ?", [activity_id])
+    else:
+        conn.execute(
+            """INSERT INTO weigh_in_assignments VALUES (?, ?, ?)
+               ON CONFLICT(activity_id) DO UPDATE SET
+               pet_id = excluded.pet_id, updated_at = excluded.updated_at""",
+            [activity_id, pet_id, _now()],
+        )
+
+
+class AssignmentPreviewChanged(ValueError):
+    """The reviewed readings changed; a fresh preview is required."""
+
+
+def bulk_weigh_in_assignment(
+    start: str, end: str, min_weight: float, max_weight: float, pet_id: str | None,
+    *, undo: bool = False, preview_token: str | None = None,
+) -> dict[str, Any]:
+    """UTC date bounds and measured weight bounds are inclusive. Apply only an
+    unchanged preview, atomically; invalid readings remain invalid."""
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    if first > last or not all(math.isfinite(w) for w in (min_weight, max_weight)):
+        raise ValueError("Invalid date or weight range")
+    if min_weight < 0 or min_weight > max_weight:
+        raise ValueError("Invalid weight range")
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _validate_assignment(conn, pet_id)
+        raw = conn.execute(
+            """SELECT * FROM activities WHERE timestamp >= ? AND timestamp < ?
+               AND weight_lbs BETWEEN ? AND ? ORDER BY timestamp, id""",
+            [first.isoformat(), (last + timedelta(days=1)).isoformat(), min_weight, max_weight],
+        ).fetchall()
+        rows = _effective_weighins(conn, raw)
+        for r in rows:
+            r["proposed_pet_id"] = r["automatic_pet_id"] if undo else pet_id
+        token = hashlib.sha256(json.dumps(
+            [start, end, min_weight, max_weight, pet_id, undo, rows, _effective_curated(conn)],
+            sort_keys=True,
+        ).encode()).hexdigest()
+        if preview_token is not None:
+            if preview_token != token:
+                raise AssignmentPreviewChanged("Readings changed; preview again before applying")
+            for r in rows:
+                _write_assignment(conn, r["id"], pet_id, undo)
+        return {"count": len(rows), "readings": rows, "preview_token": token,
+                "applied": preview_token is not None}
 
 
 def get_usage(
@@ -1105,15 +1231,13 @@ def get_activities(
             params if pet_id else [*params, limit],
         ).fetchall()
         weighed = [r for r in rows if r["weight_lbs"] is not None]
-        owners = dict(
-            zip((r["id"] for r in weighed), _attribute_weighins(weighed, *_attribution_refs(conn)))
-        )
+        effective = {r["id"]: r for r in _effective_weighins(conn, weighed)}
     out = []
     for r in rows:
-        owner = owners.get(r["id"])
+        owner = effective.get(r["id"], {}).get("pet_id")
         if pet_id and r["weight_lbs"] is not None and owner != pet_id:
             continue
-        out.append({**_with_invalid(r), "pet_id": owner})
+        out.append(effective.get(r["id"], {**_with_invalid(r), "pet_id": owner}))
         if len(out) >= limit:
             break
     return out
@@ -1320,30 +1444,17 @@ def get_visit_durations(
 
 
 def get_stats(pet_id: str | None = None) -> dict[str, Any]:
+    weights = [r for r in get_weights(pet_id=pet_id) if not r["invalid"]]
+    values = [r["weight_lbs"] for r in weights]
+    weight = {
+        "count": len(weights), "min": min(values) if values else None,
+        "max": max(values) if values else None,
+        "first": weights[0]["timestamp"] if weights else None,
+        "last": weights[-1]["timestamp"] if weights else None,
+    }
+    latest = weights[-1] if weights else None
+    earliest = weights[0] if weights else None
     with connect() as conn:
-        # Invalidated readings are excluded from every weight figure.
-        wclause, wparams = "WHERE invalid_at IS NULL", []
-        if pet_id:
-            wclause += " AND pet_id = ?"
-            wparams = [pet_id]
-        weight = conn.execute(
-            f"""SELECT COUNT(*) AS count, MIN(weight_lbs) AS min, MAX(weight_lbs) AS max,
-                       MIN(timestamp) AS first, MAX(timestamp) AS last
-                FROM weight_readings {wclause}""",
-            wparams,
-        ).fetchone()
-
-        latest = conn.execute(
-            f"""SELECT weight_lbs FROM weight_readings {wclause}
-                ORDER BY timestamp DESC LIMIT 1""",
-            wparams,
-        ).fetchone()
-        earliest = conn.execute(
-            f"""SELECT weight_lbs FROM weight_readings {wclause}
-                ORDER BY timestamp ASC LIMIT 1""",
-            wparams,
-        ).fetchone()
-
         # Cycles are stored per robot per day; a day's usage is all robots'.
         usage = conn.execute(
             "SELECT COALESCE(SUM(cycles), 0) AS total, COUNT(DISTINCT date) AS days "

@@ -21,6 +21,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
 
 from . import db, push, watchdog
 from .collector import collect
@@ -294,6 +295,56 @@ def api_habits(
     """Bathroom-habit aggregates that aren't trivially derived client-side —
     currently the approximate time-in-box per visit (per cat, with pet_id)."""
     return {"duration": db.get_visit_durations(start=start, end=end, pet_id=pet_id)}
+
+
+class AssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pet_id: StrictStr | None
+    undo: StrictBool = False
+
+
+class BulkAssignmentRequest(AssignmentRequest):
+    start: str
+    end: str
+    min_weight: float
+    max_weight: float
+    preview_token: StrictStr | None = None
+
+
+@app.post("/api/weigh-ins/{activity_id}/assignment")
+def api_weigh_in_assignment(activity_id: int, payload: AssignmentRequest) -> dict:
+    try:
+        row = db.set_weigh_in_assignment(activity_id, payload.pet_id, undo=payload.undo)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail="Weigh-in not found")
+    return {"ok": True, "weigh_in": row}
+
+
+@app.post("/api/weigh-in-assignments/preview")
+def api_assignment_preview(payload: BulkAssignmentRequest) -> dict:
+    return _bulk_assignment(payload, apply=False)
+
+
+@app.post("/api/weigh-in-assignments/apply")
+def api_assignment_apply(payload: BulkAssignmentRequest) -> dict:
+    if not payload.preview_token:
+        raise HTTPException(status_code=400, detail="Preview required before applying")
+    return _bulk_assignment(payload, apply=True)
+
+
+def _bulk_assignment(payload: BulkAssignmentRequest, *, apply: bool) -> dict:
+    try:
+        return db.bulk_weigh_in_assignment(
+            payload.start, payload.end, payload.min_weight, payload.max_weight,
+            payload.pet_id, undo=payload.undo,
+            preview_token=payload.preview_token if apply else None,
+        )
+    except db.AssignmentPreviewChanged as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # Named /api/refresh, NOT /api/collect: ad blockers (uBlock/EasyPrivacy, Firefox

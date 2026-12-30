@@ -20,6 +20,7 @@ pylitterbot = { git = "https://github.com/chrisrico/pylitterbot", branch = "feat
 
 [dependency-groups]
 dev = [
+    "httpx2",
     "pytest>=9.1.1",
 ]
 

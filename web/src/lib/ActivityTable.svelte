@@ -7,8 +7,8 @@
   // With several cats, each weigh-in names the cat it's attributed to (pets
   // gives names and colours); other events are the box's own and name none.
   // showRobot adds a column naming the Litter-Robot (accounts with more than one).
-  let { activities, onToggleInvalid = null, pets = [], showRobot = false } = $props();
-  const showCat = $derived(pets.length > 1);
+  let { activities, onToggleInvalid = null, onAssign = null, pets = [], showRobot = false } = $props();
+  const showCat = $derived(pets.length > 1 || !!onAssign);
   const cols = $derived(3 + (onToggleInvalid ? 1 : 0) + (showCat ? 1 : 0) + (showRobot ? 1 : 0));
 </script>
 
@@ -39,6 +39,10 @@
                   <span class="cat-tag" style="--dot: {catVar(pets, r.pet_id)}">
                     <span class="cat-dot"></span>{catName(pets, r.pet_id)}
                   </span>
+                  {#if r.assignment_overridden}<small>Manual</small>{/if}
+                  {#if onAssign}
+                    <button class="link-btn" onclick={() => onAssign(r)}>Assign / undo</button>
+                  {/if}
                 {/if}
               </td>
             {/if}

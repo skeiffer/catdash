@@ -61,7 +61,10 @@ class InvalidWeighInTest(unittest.TestCase):
     def test_mark_and_restore(self):
         row = self._raw()
         updated = db.set_weigh_in_invalid(row["id"], True)
-        self.assertEqual(updated, {**row, "invalid": True})
+        # With its twin invalidated and no earlier reference, historical
+        # fallback no longer guesses a cat. The response matches the read API.
+        self.assertEqual(updated, self._raw())
+        self.assertTrue(updated["invalid"])
         self.assertTrue(self._raw()["invalid"])
         # Still present, just flagged — both for raw and the activity feed.
         self.assertEqual(len(db.get_raw_weights()), 2)

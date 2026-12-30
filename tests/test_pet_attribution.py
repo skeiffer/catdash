@@ -149,7 +149,7 @@ class WeighInAttributionTest(unittest.TestCase):
     def setUp(self):
         _reset()
         with db.connect() as conn:
-            # Old weigh-in with no curated twin: falls back to the closest weight.
+            # Before all curated history: no evidence supports assigning a cat.
             _weighin(conn, "2026-01-01T10:00:00+00:00", 11.0)
             # Recent weigh-ins, each with a curated twin a few seconds later.
             _weighin(conn, "2026-10-06T10:00:00+00:00", 7.5)
@@ -172,7 +172,7 @@ class WeighInAttributionTest(unittest.TestCase):
         return [r["timestamp"][:10] + " " + r["timestamp"][11:13] for r in db.get_raw_weights(pet_id=pet)]
 
     def test_each_cat_gets_its_own_weighins(self):
-        self.assertEqual(self._times(BIG), ["2026-01-01 10", "2026-10-06 12"])
+        self.assertEqual(self._times(BIG), ["2026-10-06 12"])
         self.assertEqual(self._times(SMALL), ["2026-10-06 10"])
         self.assertEqual(len(db.get_raw_weights()), 5)  # all cats: unfiltered
 
@@ -183,7 +183,7 @@ class WeighInAttributionTest(unittest.TestCase):
         self.assertEqual([p["id"] for p in pets], [BIG, SMALL, "PET-new"])
         self.assertEqual(
             [p["first_seen"] for p in pets],
-            ["2026-06-15T10:00:00+00:00", "2026-10-06T10:00:04+00:00", None],
+            ["2026-06-15T10:00:00+00:00", "2026-10-06T10:00:00+00:00", None],
         )
 
     def test_unfiltered_weighins_name_their_cat(self):
@@ -192,7 +192,7 @@ class WeighInAttributionTest(unittest.TestCase):
         self.assertEqual(
             owners,
             {
-                "2026-01-01T10": BIG,
+                "2026-01-01T10": None,
                 "2026-01-02T10": None,  # before SMALL was tracked, too light for BIG
                 "2026-10-06T10": SMALL,
                 "2026-10-06T12": BIG,

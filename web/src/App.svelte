@@ -15,6 +15,10 @@
   import HabitsChart from "./lib/HabitsChart.svelte";
   import ActivityFilter from "./lib/ActivityFilter.svelte";
   import ActivityTable from "./lib/ActivityTable.svelte";
+  import WeighInAssignment from "./lib/WeighInAssignment.svelte";
+
+  let assignmentOpen = $state(false);
+  let assignmentReading = $state(null);
 
   let pets = $state([]);
   // Feeder units and the cat each is assigned to (pet_id null = shared).
@@ -341,8 +345,20 @@
       statusError = true;
       return;
     }
+
     await refresh();
     if (!statusError) status = invalid ? "Weigh-in marked invalid" : "Weigh-in restored";
+  }
+
+  function openAssignment(reading = null) {
+    assignmentReading = reading;
+    assignmentOpen = true;
+  }
+
+  async function assignmentSaved() {
+    await loadPets();
+    await refresh();
+    if (!statusError) status = "Cat assignment saved";
   }
 
   $effect(() => {
@@ -481,6 +497,7 @@
     {/if}
   {:else if activeTab === "activity"}
     <Controls {pets} bind:petId bind:range />
+    <button class="btn" onclick={() => openAssignment()}>Bulk cat assignment</button>
 
     <section class="panel">
       <div class="panel-head">
@@ -497,6 +514,7 @@
           activities={sections.activities.data}
           showRobot={litterRobots.length > 1}
           onToggleInvalid={setWeighInInvalid}
+          onAssign={openAssignment}
           {pets}
         />
       {:else if sections.activities.error}
@@ -504,6 +522,10 @@
       {/if}
     </section>
   {/if}
+{/if}
+
+{#if assignmentOpen}
+  <WeighInAssignment {pets} reading={assignmentReading} onClose={() => assignmentOpen = false} onSaved={assignmentSaved} />
 {/if}
 
 <footer class="foot">

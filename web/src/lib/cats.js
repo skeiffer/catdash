@@ -23,7 +23,7 @@ export const catVar = (pets, petId) => {
 };
 
 export const catName = (pets, petId) =>
-  pets.find((p) => p.id === petId)?.name || "Unknown";
+  pets.find((p) => p.id === petId)?.name || "Unassigned";
 
 // Feeders a cat eats from: its own plus shared (unassigned) ones.
 export const feedersFor = (feeders, petId) =>

@@ -25,6 +25,22 @@ stores it **permanently** — so you keep a full history instead of the rolling
   the scale) from the weight chart's drill-down or the activity feed. The reading
   is kept — deleting it would only have the next collection re-add it — but it
   drops out of the trend and the weight stats, and can be restored any time.
+- **Corrects cat identity reversibly** from **Activity**: use **Assign / undo**
+  on a weigh-in to select an existing cat, explicitly **Unassigned**, or
+  **Automatic** (remove the override). **Bulk cat assignment** selects a period
+  using inclusive UTC dates and inclusive measured-weight bounds, across all
+  cats and robots, independently of the activity filter. Preview lists every
+  matching reading and its proposed identity before applying; changed readings
+  require a fresh preview. Bulk Automatic removes overrides for that period.
+  Invalid readings are included but stay invalid. Corrections are stored in a
+  separate SQLite table, never overwrite measured weights or Whisker profiles,
+  survive re-collection, and take precedence over curated labels and automatic
+  guesses in charts, per-cat counts, stats, and visit history. Matching curated
+  twins (within two minutes and 0.1 lb) follow the correction, including twins
+  collected later. On multi-cat accounts, readings predating all curated history
+  stay unassigned unless explicitly corrected; the earliest-tracked cat is not
+  evidence of who used the box. Corrections do not retrain automatic guesses for
+  other readings or create a permanent weight threshold.
 
 Runs as **one small container, one process** — a FastAPI app that both serves the
 dashboard and runs the scheduled collector in-process (no cron, no second service).
@@ -168,6 +184,21 @@ The dashboard is built on a small JSON API you can also use directly:
 - `POST /api/weigh-ins/{id}/invalid` — body `{"invalid": true|false}`: flag a raw
   weigh-in (`id` from `/api/weights` `raw` or `/api/activities`) as invalid, or
   restore it. Its curated twin (same weight, seconds later) is flagged with it.
+- `POST /api/weigh-ins/{id}/assignment` — `{"pet_id": "existing-cat-id"}` or
+  `{"pet_id": null}` for explicitly Unassigned; `{"pet_id": null, "undo": true}`
+  removes the override. Raw rows expose effective `pet_id`,
+  `assignment_overridden` and `automatic_pet_id`; curated rows expose effective
+  `pet_id` and preserved `original_pet_id`.
+- `POST /api/weigh-in-assignments/preview` — body
+  `{"start":"2026-01-01","end":"2026-01-31","min_weight":7,"max_weight":12,"pet_id":"existing-cat-id"}`
+  (or null for Unassigned; add `"undo":true` to remove overrides).
+  Returns `{count, readings, preview_token, applied:false}` with current and
+  proposed identities. Preview does not write corrections.
+- `POST /api/weigh-in-assignments/apply` — same body plus the returned
+  `preview_token`. Applies atomically, or returns `409` if the preview changed.
+  These local-data edits do not require `CONTROLS_ENABLED` and never command a
+  robot. Like the invalid-reading controls, they have no dashboard authentication;
+  restrict access to a trusted network or authenticated proxy.
 - `GET /api/usage?start=&end=` — daily cycles + weigh-ins, summed across Litter-Robots
 - `GET /api/activities?start=&end=&limit=` — litter-box activity feed; each row
   carries `robot_id` / `robot_name` (the Litter-Robot that logged it)
