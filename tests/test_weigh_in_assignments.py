@@ -9,7 +9,7 @@ from catdash import db
 from catdash.config import get_settings
 
 
-class AssignmentTest(unittest.TestCase):
+class AssignmentFixture(unittest.TestCase):
     def setUp(self):
         self.previous_path = os.environ.get("DB_PATH")
         self.tmp = tempfile.TemporaryDirectory()
@@ -42,6 +42,8 @@ class AssignmentTest(unittest.TestCase):
             return [list(map(tuple, conn.execute(f"SELECT * FROM {table} ORDER BY timestamp")))
                     for table in ("activities", "weight_readings")]
 
+
+class AssignmentTest(AssignmentFixture):
     def test_assignment_unassigned_undo_and_preservation(self):
         original = self.snapshot()
         self.assertEqual(db.get_raw_weights()[0]["pet_id"], "a")

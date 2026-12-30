@@ -41,6 +41,16 @@ stores it **permanently** — so you keep a full history instead of the rolling
   stay unassigned unless explicitly corrected; the earliest-tracked cat is not
   evidence of who used the box. Corrections do not retrain automatic guesses for
   other readings or create a permanent weight threshold.
+- **Per-box weight settings** in **Trends** let you exclude a Litter-Robot's
+  weights or add a manual offset in pounds (positive raises displayed weight,
+  negative lowers it). Defaults are included and zero offset. Settings apply to
+  all history and persist across collection; resetting to included/zero restores
+  the original display. Visits, activity, invalid flags, cat assignment and raw
+  data are retained. Charts and weight stats use displayed weights and skip
+  excluded boxes; visit counts do not. No calibration is inferred or applied
+  automatically. Curated readings inherit settings only when all matching raw
+  readings within two minutes and 0.1 lb identify the same non-null box; ambiguous
+  or missing sources stay included, unadjusted, with no invented box identity.
 
 Runs as **one small container, one process** — a FastAPI app that both serves the
 dashboard and runs the scheduled collector in-process (no cron, no second service).
@@ -203,6 +213,15 @@ The dashboard is built on a small JSON API you can also use directly:
 - `GET /api/activities?start=&end=&limit=` — litter-box activity feed; each row
   carries `robot_id` / `robot_name` (the Litter-Robot that logged it)
 - `GET /api/litter-robots` — Litter-Robot units (id, name, serial, setup date)
+- `PUT /api/litter-robots/{id}/weight-settings` — body
+  `{"weight_enabled":true,"weight_offset_lbs":0.25}`: include/exclude weights and
+  set a finite additive display offset. Local-data settings, not robot commands;
+  no `CONTROLS_ENABLED` requirement. Unknown box returns `404`, invalid body `422`.
+  `/api/litter-robots` also returns these settings. Weight rows keep `weight_lbs`
+  as the original measurement and add `display_weight_lbs`, `weight_offset_lbs`,
+  and `weight_omitted`. Curated rows expose `robot_id` only for a reliable source.
+  Bulk cat-assignment weight bounds still select **original measured** weights,
+  including excluded boxes, not offset/display weights.
 - `GET /api/feeders` — feeder units and the cat each is assigned to (`pet_id` null = shared)
 - `PUT /api/feeders/{id}/pet` — assign a feeder to a cat (`{"pet_id": "..."}`), or
   `{"pet_id": null}` to share it among all cats

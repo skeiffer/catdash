@@ -21,7 +21,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
+from pydantic import BaseModel, ConfigDict, FiniteFloat, StrictBool, StrictStr
 
 from . import db, push, watchdog
 from .collector import collect
@@ -301,6 +301,21 @@ class AssignmentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     pet_id: StrictStr | None
     undo: StrictBool = False
+
+
+class RobotWeightSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    weight_enabled: StrictBool
+    weight_offset_lbs: FiniteFloat
+
+
+@app.put("/api/litter-robots/{robot_id}/weight-settings")
+def api_robot_weight_settings(robot_id: str, payload: RobotWeightSettingsRequest) -> dict:
+    if not db.set_litter_robot_weight_settings(
+        robot_id, payload.weight_enabled, payload.weight_offset_lbs
+    ):
+        raise HTTPException(status_code=404, detail="Litter-Robot not found")
+    return {"ok": True, "id": robot_id, **payload.model_dump()}
 
 
 class BulkAssignmentRequest(AssignmentRequest):

@@ -99,7 +99,7 @@
     const weighIns = (weights?.raw ?? [])
       .map((r) => ({
         ms: new Date(r.timestamp).getTime(),
-        weight: r.weight_lbs,
+        weight: r.weight_omitted ? null : (r.display_weight_lbs ?? r.weight_lbs),
         invalid: !!r.invalid,
         petId: r.pet_id,
       }))
@@ -324,7 +324,7 @@
             <tr>
               <th>When</th>
               {#if byCat}<th>Cat</th>{/if}
-              <th class="num">Weight</th>
+              <th class="num">Display weight</th>
               <th class="num">Time in box</th>
             </tr>
           </thead>

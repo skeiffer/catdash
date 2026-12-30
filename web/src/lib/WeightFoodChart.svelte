@@ -30,7 +30,7 @@
   // food bars and their axis rather than plotting an empty series.
   let { weights, food, showFood = true, onToggleInvalid = null } = $props();
 
-  const RAW_NAME = "Raw weigh-ins";
+  const RAW_NAME = "Weigh-ins (display weight)";
   const DAY = 86400000;
 
   // Outlier-rejected weigh-ins as [ms, lbs] — the basis for the trend line and
@@ -43,8 +43,8 @@
   const raw = $derived(
     rejectWeightOutliers(
       (weights?.raw ?? [])
-        .filter((r) => !r.invalid)
-        .map((r) => [new Date(r.timestamp).getTime(), r.weight_lbs])
+        .filter((r) => !r.invalid && !r.weight_omitted)
+        .map((r) => [new Date(r.timestamp).getTime(), r.display_weight_lbs ?? r.weight_lbs])
     )
   );
   const allFood = $derived((food?.daily ?? []).map((d) => [dayToLocalTime(d.date), d.cups]));
@@ -73,7 +73,9 @@
       .map((r) => ({
         id: r.id,
         ms: new Date(r.timestamp).getTime(),
-        lbs: r.weight_lbs,
+        lbs: r.display_weight_lbs ?? r.weight_lbs,
+        measured: r.weight_lbs,
+        omitted: r.weight_omitted,
         invalid: !!r.invalid,
       }))
       .filter((w) => inBucket(w.ms))
@@ -208,7 +210,7 @@
             <thead>
               <tr>
                 <th>When</th>
-                <th class="num">Weight</th>
+                <th class="num">Display weight</th>
                 {#if onToggleInvalid}<th class="num"></th>{/if}
               </tr>
             </thead>
@@ -218,6 +220,8 @@
                   <td>{fmtDateTime(w.ms)}</td>
                   <td class="num">
                     <span class="pill weight" class:invalid={w.invalid}>{fmtLbs(w.lbs)}</span>
+                    {#if w.measured !== w.lbs}<small>Measured {fmtLbs(w.measured)}</small>{/if}
+                    {#if w.omitted}<small>Excluded from weight stats</small>{/if}
                   </td>
                   {#if onToggleInvalid}
                     <td class="num">

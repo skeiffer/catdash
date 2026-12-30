@@ -16,6 +16,7 @@
   import ActivityFilter from "./lib/ActivityFilter.svelte";
   import ActivityTable from "./lib/ActivityTable.svelte";
   import WeighInAssignment from "./lib/WeighInAssignment.svelte";
+  import RobotWeightSettings from "./lib/RobotWeightSettings.svelte";
 
   let assignmentOpen = $state(false);
   let assignmentReading = $state(null);
@@ -408,6 +409,13 @@
     <Robots bind:live={streamLive} />
   {:else if activeTab === "trends"}
     <Controls {pets} bind:petId bind:range />
+    <section class="panel">
+      <h2>Litter-box weight settings</h2>
+      <p class="hint">Display weight = measured weight + offset. Excluded weights do not affect trends or weight stats; visits and original readings remain. Settings apply to all history. Curated weights with an ambiguous or unknown box remain unchanged.</p>
+      {#each litterRobots as robot (robot.id)}
+        <RobotWeightSettings {robot} onSaved={refresh} />
+      {/each}
+    </section>
 
     {#if overview}
       {#if sections.weights.data}

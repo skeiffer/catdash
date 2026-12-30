@@ -83,6 +83,8 @@ CREATE TABLE IF NOT EXISTS litter_robots (
     name        TEXT,
     serial      TEXT,
     setup_at    TEXT,                    -- setupDateTime, ISO-8601
+    weight_enabled INTEGER NOT NULL DEFAULT 1,
+    weight_offset_lbs REAL NOT NULL DEFAULT 0,
     updated_at  TEXT NOT NULL
 );
 
@@ -180,6 +182,8 @@ CREATE INDEX IF NOT EXISTS idx_watchdog_ts ON watchdog_events(timestamp);
 # for an existing table, so each (table, column, type) here is ALTERed in if the
 # live schema lacks it. Append-only: never remove or rename an entry.
 _ADDED_COLUMNS = [
+    ("litter_robots", "weight_enabled", "INTEGER NOT NULL DEFAULT 1"),
+    ("litter_robots", "weight_offset_lbs", "REAL NOT NULL DEFAULT 0"),
     ("weight_readings", "invalid_at", "TEXT"),
     ("activities", "invalid_at", "TEXT"),
 ]
@@ -830,9 +834,35 @@ def pet_exists(pet_id: str) -> bool:
 def get_litter_robots() -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT id, name, serial, setup_at FROM litter_robots ORDER BY setup_at, id"
+            "SELECT id, name, serial, setup_at, weight_enabled, weight_offset_lbs "
+            "FROM litter_robots ORDER BY setup_at, id"
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [{**dict(r), "weight_enabled": bool(r["weight_enabled"])} for r in rows]
+
+
+def set_litter_robot_weight_settings(
+    robot_id: str, weight_enabled: bool, weight_offset_lbs: float
+) -> bool:
+    if not math.isfinite(weight_offset_lbs):
+        raise ValueError("Weight offset must be finite")
+    with connect() as conn:
+        return conn.execute(
+            "UPDATE litter_robots SET weight_enabled = ?, weight_offset_lbs = ? WHERE id = ?",
+            [weight_enabled, weight_offset_lbs, robot_id],
+        ).rowcount > 0
+
+
+def _weight_settings(conn: sqlite3.Connection) -> dict[str, tuple[bool, float]]:
+    return {r["id"]: (bool(r["weight_enabled"]), r["weight_offset_lbs"])
+            for r in conn.execute("SELECT id, weight_enabled, weight_offset_lbs FROM litter_robots")}
+
+
+def _display_weight(
+    row: dict[str, Any], settings: dict[str, tuple[bool, float]]
+) -> dict[str, Any]:
+    enabled, offset = settings.get(row.get("robot_id"), (True, 0.0))
+    return {**row, "weight_omitted": not enabled, "weight_offset_lbs": offset,
+            "display_weight_lbs": row["weight_lbs"] + offset}
 
 
 def get_feeders() -> list[dict[str, Any]]:
@@ -949,12 +979,13 @@ def _assignments(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
 
 def _effective_curated(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     overrides = _assignments(conn)
+    settings = _weight_settings(conn)
     raw = sorted(
-        (_parse_ts(r["timestamp"]).timestamp(), r["id"], r["weight_lbs"])
+        (_parse_ts(r["timestamp"]).timestamp(), r["id"], r["weight_lbs"], r["robot_id"])
         for r in conn.execute(
-            "SELECT id, timestamp, weight_lbs FROM activities WHERE weight_lbs IS NOT NULL"
+            "SELECT id, timestamp, weight_lbs, robot_id FROM activities WHERE weight_lbs IS NOT NULL"
         )
-    ) if overrides else []
+    )
     times = [r[0] for r in raw]
     rows = conn.execute(
         "SELECT pet_id, timestamp, weight_lbs, invalid_at FROM weight_readings ORDER BY timestamp"
@@ -973,17 +1004,22 @@ def _effective_curated(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         r["assignment_overridden"] = twin_id in overrides
         if twin_id is not None and twin_id in overrides:
             r["pet_id"] = overrides[twin_id]["pet_id"]
-        out.append(r)
+        sources = {a[3] for a in raw[lo:hi] if abs(a[2] - r["weight_lbs"]) <= _MATCH_LBS}
+        # A nearby same-weight visit on another box makes source attribution
+        # ambiguous, even if one timestamp is a few seconds nearer.
+        r["robot_id"] = next(iter(sources)) if len(sources) == 1 else None
+        out.append(_display_weight(r, settings))
     return out
 
 
 def _effective_weighins(conn: sqlite3.Connection, raw) -> list[dict[str, Any]]:
     automatic = _attribute_weighins(raw, *_attribution_refs(conn))
     overrides = _assignments(conn)
+    settings = _weight_settings(conn)
     return [
-        {**_with_invalid(r), "automatic_pet_id": owner,
+        _display_weight({**_with_invalid(r), "automatic_pet_id": owner,
          "assignment_overridden": r["id"] in overrides,
-         "pet_id": overrides[r["id"]]["pet_id"] if r["id"] in overrides else owner}
+         "pet_id": overrides[r["id"]]["pet_id"] if r["id"] in overrides else owner}, settings)
         for r, owner in zip(raw, automatic)
     ]
 
@@ -1444,8 +1480,8 @@ def get_visit_durations(
 
 
 def get_stats(pet_id: str | None = None) -> dict[str, Any]:
-    weights = [r for r in get_weights(pet_id=pet_id) if not r["invalid"]]
-    values = [r["weight_lbs"] for r in weights]
+    weights = [r for r in get_weights(pet_id=pet_id) if not r["invalid"] and not r["weight_omitted"]]
+    values = [r["display_weight_lbs"] for r in weights]
     weight = {
         "count": len(weights), "min": min(values) if values else None,
         "max": max(values) if values else None,
@@ -1498,8 +1534,8 @@ def get_stats(pet_id: str | None = None) -> dict[str, Any]:
         ).fetchone()
         robots = _litter_robot_stats(conn)
 
-    latest_w = latest["weight_lbs"] if latest else None
-    earliest_w = earliest["weight_lbs"] if earliest else None
+    latest_w = latest["display_weight_lbs"] if latest else None
+    earliest_w = earliest["display_weight_lbs"] if earliest else None
     change = (
         round(latest_w - earliest_w, 2)
         if latest_w is not None and earliest_w is not None

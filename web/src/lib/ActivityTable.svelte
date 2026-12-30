@@ -20,7 +20,7 @@
         {#if showRobot}<th>Robot</th>{/if}
         <th>Event</th>
         {#if showCat}<th>Cat</th>{/if}
-        <th class="num">Weight</th>
+        <th class="num">Measured weight</th>
         {#if onToggleInvalid}<th class="num"></th>{/if}
       </tr>
     </thead>
@@ -49,6 +49,10 @@
             <td class="num">
               {#if r.weight_lbs != null}
                 <span class="pill weight" class:invalid={r.invalid}>{fmtLbs(r.weight_lbs)}</span>
+                {#if r.display_weight_lbs != null && r.display_weight_lbs !== r.weight_lbs}
+                  <small>Display {fmtLbs(r.display_weight_lbs)}</small>
+                {/if}
+                {#if r.weight_omitted}<small>Excluded from weight stats</small>{/if}
               {/if}
             </td>
             {#if onToggleInvalid}

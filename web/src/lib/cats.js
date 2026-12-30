@@ -35,8 +35,8 @@ export const feedersFor = (feeders, petId) =>
 export function trendPoints(raw, petId) {
   return rejectWeightOutliers(
     (raw ?? [])
-      .filter((r) => (petId === undefined || r.pet_id === petId) && !r.invalid)
-      .map((r) => [ms(r.timestamp), r.weight_lbs])
+      .filter((r) => (petId === undefined || r.pet_id === petId) && !r.invalid && !r.weight_omitted)
+      .map((r) => [ms(r.timestamp), r.display_weight_lbs ?? r.weight_lbs])
   );
 }
 
@@ -70,13 +70,13 @@ export const rangeStartOf = (range) =>
 export function catSummary({ petId, weights, samples = [], rangeStartMs = null, firstSeenMs = null }) {
   const raw = (weights?.raw ?? []).filter((r) => r.pet_id === petId);
   const pts = trendPoints(raw, petId);
-  const curated = (weights?.curated ?? []).filter((r) => r.pet_id === petId && !r.invalid);
+  const curated = (weights?.curated ?? []).filter((r) => r.pet_id === petId && !r.invalid && !r.weight_omitted);
 
   // Latest weight: Whisker's own per-pet reading when there is one (it's what
   // the app shows), else the newest weigh-in that survived outlier rejection.
   const last = curated.at(-1);
   const latest = last
-    ? { lbs: last.weight_lbs, ms: ms(last.timestamp) }
+    ? { lbs: last.display_weight_lbs ?? last.weight_lbs, ms: ms(last.timestamp) }
     : pts.length
       ? { lbs: pts.at(-1)[1], ms: pts.at(-1)[0] }
       : null;

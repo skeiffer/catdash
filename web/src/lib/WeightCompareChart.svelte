@@ -96,7 +96,7 @@
             <tr>
               <th>When</th>
               <th>Cat</th>
-              <th class="num">Weight</th>
+              <th class="num">Display weight</th>
               {#if onToggleInvalid}<th class="num"></th>{/if}
             </tr>
           </thead>
@@ -109,7 +109,11 @@
                     <span class="cat-dot"></span>{catName(pets, w.pet_id)}
                   </span>
                 </td>
-                <td class="num"><span class="pill weight" class:invalid={w.invalid}>{fmtLbs(w.weight_lbs)}</span></td>
+                <td class="num">
+                  <span class="pill weight" class:invalid={w.invalid}>{fmtLbs(w.display_weight_lbs ?? w.weight_lbs)}</span>
+                  {#if w.display_weight_lbs != null && w.display_weight_lbs !== w.weight_lbs}<small>Measured {fmtLbs(w.weight_lbs)}</small>{/if}
+                  {#if w.weight_omitted}<small>Excluded from weight stats</small>{/if}
+                </td>
                 {#if onToggleInvalid}
                   <td class="num">
                     <button class="link-btn" onclick={() => onToggleInvalid(w.id, !w.invalid)}>

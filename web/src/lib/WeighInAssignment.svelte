@@ -70,7 +70,7 @@
     <p>{preview.count} matching readings across all cats and robots, including invalid readings. Review before applying.</p>
     <div class="preview table-wrap">
       <table>
-        <thead><tr><th>When</th><th>Robot</th><th>Weight</th><th>Current</th><th>Proposed</th></tr></thead>
+        <thead><tr><th>When</th><th>Robot</th><th>Measured weight</th><th>Current</th><th>Proposed</th></tr></thead>
         <tbody>
           {#each preview.readings as r}
             <tr><td>{new Date(r.timestamp).toLocaleString()}</td><td>{r.robot_id ?? "Legacy"}</td><td>{fmtLbs(r.weight_lbs)}{r.invalid ? " (invalid)" : ""}</td><td>{catName(pets, r.pet_id)}{r.assignment_overridden ? " (manual)" : ""}</td><td>{catName(pets, r.proposed_pet_id)}</td></tr>
